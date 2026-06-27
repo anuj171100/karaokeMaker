@@ -31,6 +31,5 @@ COLOR_HIGHLIGHT = "#FFD700"
 DEFAULT_LANGUAGE = "hi"
 STABLE_TS_MODEL = "base"
 
-# Audio separation (Phase 1)
+# Audio separation (Phase 1 — currently using pre-separated stems)
 SAMPLE_RATE = 44100
-DEMUCS_MODEL = "htdemucs"

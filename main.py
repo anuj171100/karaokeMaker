@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, VOCALS_DIR
+from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, STEMS_DIR, VOCALS_DIR
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -12,6 +12,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--song",
         help="Path to source audio (full mix or vocals stem until Phase 1 separation is wired).",
+    )
+    parser.add_argument(
+        "--vocals",
+        help="Path to vocals stem (if already separated; overrides --song).",
+    )
+    parser.add_argument(
+        "--instrumental",
+        help="Path to instrumental stem (optional; for final muxing in later phases).",
     )
     parser.add_argument(
         "--lyrics",
@@ -35,8 +43,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
-    """Resolve CLI paths with sensible defaults for the silsile test track."""
-    song = Path(args.song) if args.song else VOCALS_DIR / "silsile.mp3"
+    """Resolve CLI paths, handling both full-mix and pre-separated stems."""
+    if args.vocals:
+        song = Path(args.vocals)
+    else:
+        song = Path(args.song) if args.song else VOCALS_DIR / "silsile.mp3"
+
     lyrics = Path(args.lyrics) if args.lyrics else LYRICS_DIR / "silsile.txt"
     output = (
         Path(args.output)
@@ -49,14 +61,19 @@ def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
 def run_align_pipeline(
     song_path: Path, lyrics_path: Path, output_path: Path, language: str
 ) -> Path:
-    """Parse lyrics, force-align to audio, and write timed JSON."""
+    """Parse lyrics, force-align to audio, and write timed JSON with line structure (Phase 2)."""
     from alignment import force_align_audio
     from ingestion import parse_lyrics
-    from json_builder import build_lyrics_json
+    from json_builder import build_lyrics_json_with_line_structure
 
     parsed = parse_lyrics(lyrics_path)
     aligned = force_align_audio(str(song_path), parsed["text"], language=language)
-    build_lyrics_json(aligned, str(output_path), track_name=lyrics_path.stem)
+    build_lyrics_json_with_line_structure(
+        aligned,
+        parsed["lines"],
+        str(output_path),
+        track_name=lyrics_path.stem
+    )
     return output_path
 
 
@@ -70,7 +87,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Phases 1–5 will extend this branch; align-only is the current default path.
+    # Phase 1+ default: align lyrics to vocals and export JSON
     if args.align_only or output_path.suffix.lower() == ".json":
         result = run_align_pipeline(song_path, lyrics_path, output_path, args.language)
         print(f"✅ Synced lyrics saved to {result}")
