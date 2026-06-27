@@ -39,6 +39,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Directory to save rendered lyric frames when using --render-only.",
     )
     parser.add_argument(
+        "--animate-only",
+        action="store_true",
+        help="Render animated lyric frames from an existing aligned JSON file.",
+    )
+    parser.add_argument(
+        "--animation-dir",
+        help="Directory to save animated lyric frames when using --animate-only.",
+    )
+    parser.add_argument(
+        "--fps",
+        type=int,
+        default=30,
+        help="Frame rate for animated lyric rendering.",
+    )
+    parser.add_argument(
+        "--visible-lines",
+        type=int,
+        default=1,
+        help="Number of lyric lines visible in each animated frame.",
+    )
+    parser.add_argument(
         "--language",
         default=DEFAULT_LANGUAGE,
         help=f"Alignment language code (default: {DEFAULT_LANGUAGE}).",
@@ -106,13 +127,48 @@ def run_render_only(json_path: Path, render_dir: Path | None) -> Path:
     return output_dir
 
 
+def run_animate_only(
+    json_path: Path,
+    animation_dir: Path | None,
+    fps: int,
+    visible_lines: int,
+) -> Path:
+    from visual.animator import render_animation_frames_from_json, AnimatorConfig
+
+    if not json_path.exists():
+        raise FileNotFoundError(f"Aligned JSON file not found: {json_path}")
+
+    output_dir = animation_dir if animation_dir else OUTPUT_DIR / "animation_frames" / json_path.stem
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    animator_config = AnimatorConfig(fps=fps, visible_lines=visible_lines)
+    saved_frames = render_animation_frames_from_json(
+        json_path, output_dir, animator_config=animator_config
+    )
+    print(f"✅ Rendered {len(saved_frames)} animated lyric frames to {output_dir}")
+    return output_dir
+
+
 def run_pipeline(args: argparse.Namespace) -> None:
     if args.align_only and args.render_only:
         raise ValueError("--align-only and --render-only cannot be used together.")
+    if args.align_only and args.animate_only:
+        raise ValueError("--align-only and --animate-only cannot be used together.")
+    if args.render_only and args.animate_only:
+        raise ValueError("--render-only and --animate-only cannot be used together.")
 
     if args.render_only:
         json_path = resolve_render_path(args)
         run_render_only(json_path, Path(args.render_dir) if args.render_dir else None)
+        return
+    if args.animate_only:
+        json_path = resolve_render_path(args)
+        run_animate_only(
+            json_path,
+            Path(args.animation_dir) if args.animation_dir else None,
+            args.fps,
+            args.visible_lines,
+        )
         return
 
     song_path, lyrics_path, output_path = resolve_paths(args)
