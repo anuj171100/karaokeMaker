@@ -1,0 +1,79 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://karaokemaker.local/schemas/lyrics_sync.schema.json",
+  "title": "Lyrics Sync",
+  "description": "Timed lyrics contract between alignment and render modules.",
+  "type": "object",
+  "required": ["metadata", "lyrics_data"],
+  "additionalProperties": false,
+  "properties": {
+    "metadata": {
+      "type": "object",
+      "required": ["track_name", "total_segments"],
+      "additionalProperties": false,
+      "properties": {
+        "track_name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "total_segments": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "lyrics_data": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "line_number",
+          "text",
+          "start_timestamp",
+          "end_timestamp",
+          "words"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "line_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "type": "string"
+          },
+          "start_timestamp": {
+            "type": "number",
+            "minimum": 0
+          },
+          "end_timestamp": {
+            "type": "number",
+            "minimum": 0
+          },
+          "words": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["text", "start", "end"],
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "start": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "end": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

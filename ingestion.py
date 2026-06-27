@@ -1,12 +1,16 @@
-import os
+from pathlib import Path
 
 
-def parse_lyrics(lyrics_file_path):
-    """Reads the lyrics file and joins it into a single string for the aligner."""
-    if not os.path.exists(lyrics_file_path):
-        raise FileNotFoundError(f"Could not find {lyrics_file_path}")
+def parse_lyrics(lyrics_file_path: str | Path) -> dict:
+    """Read raw lyrics and return both display lines and aligner text."""
+    path = Path(lyrics_file_path)
+    if not path.exists():
+        raise FileNotFoundError(f"Could not find {path}")
 
-    with open(lyrics_file_path, "r", encoding="utf-8") as file:
-        # stable-ts aligner expects a clean string of text
-        lyrics_text = " ".join([line.strip() for line in file if line.strip()])
-    return lyrics_text
+    with path.open("r", encoding="utf-8") as file:
+        lines = [line.strip() for line in file if line.strip()]
+
+    return {
+        "lines": lines,
+        "text": " ".join(lines),
+    }

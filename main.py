@@ -1,14 +1,98 @@
-from alignment import force_align_audio
-from ingestion import parse_lyrics
-from json_builder import build_lyrics_json
+import argparse
+import sys
+from pathlib import Path
 
-if __name__ == "__main__":
-    AUDIO_FILE = "resources/vocals/silsile.mp3"
-    LYRICS_FILE = "resources/lyrics/silsile.txt"
+from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, VOCALS_DIR
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="KaraokeMaker — generate synced lyrics and karaoke video from a song."
+    )
+    parser.add_argument(
+        "--song",
+        help="Path to source audio (full mix or vocals stem until Phase 1 separation is wired).",
+    )
+    parser.add_argument(
+        "--lyrics",
+        help="Path to raw lyrics text file.",
+    )
+    parser.add_argument(
+        "--output",
+        help="Output path for synced lyrics JSON or final karaoke mp4.",
+    )
+    parser.add_argument(
+        "--language",
+        default=DEFAULT_LANGUAGE,
+        help=f"Alignment language code (default: {DEFAULT_LANGUAGE}).",
+    )
+    parser.add_argument(
+        "--align-only",
+        action="store_true",
+        help="Run lyrics alignment and JSON export only (default until later phases).",
+    )
+    return parser
+
+
+def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
+    """Resolve CLI paths with sensible defaults for the silsile test track."""
+    song = Path(args.song) if args.song else VOCALS_DIR / "silsile.mp3"
+    lyrics = Path(args.lyrics) if args.lyrics else LYRICS_DIR / "silsile.txt"
+    output = (
+        Path(args.output)
+        if args.output
+        else OUTPUT_DIR / f"{lyrics.stem}.json"
+    )
+    return song, lyrics, output
+
+
+def run_align_pipeline(
+    song_path: Path, lyrics_path: Path, output_path: Path, language: str
+) -> Path:
+    """Parse lyrics, force-align to audio, and write timed JSON."""
+    from alignment import force_align_audio
+    from ingestion import parse_lyrics
+    from json_builder import build_lyrics_json
+
+    parsed = parse_lyrics(lyrics_path)
+    aligned = force_align_audio(str(song_path), parsed["text"], language=language)
+    build_lyrics_json(aligned, str(output_path), track_name=lyrics_path.stem)
+    return output_path
+
+
+def run_pipeline(args: argparse.Namespace) -> None:
+    song_path, lyrics_path, output_path = resolve_paths(args)
+
+    if not song_path.exists():
+        raise FileNotFoundError(f"Song/audio file not found: {song_path}")
+    if not lyrics_path.exists():
+        raise FileNotFoundError(f"Lyrics file not found: {lyrics_path}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Phases 1–5 will extend this branch; align-only is the current default path.
+    if args.align_only or output_path.suffix.lower() == ".json":
+        result = run_align_pipeline(song_path, lyrics_path, output_path, args.language)
+        print(f"✅ Synced lyrics saved to {result}")
+        return
+
+    raise NotImplementedError(
+        "Full karaoke mp4 export is planned for Phase 5. "
+        "Use --align-only or an .json output path for now."
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     try:
-        lyrics_string = parse_lyrics(LYRICS_FILE)
-        aligned_data = force_align_audio(AUDIO_FILE, lyrics_string, language="hi")
-        build_lyrics_json(aligned_data, "resources/lyrics/silsile.json")
+        run_pipeline(args)
     except Exception as e:
-        print(f"❌ Pipeline failed: {e}")
+        print(f"❌ Pipeline failed: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
