@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, STEMS_DIR, VOCALS_DIR
+from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, RENDER_FPS, STEMS_DIR, VOCALS_DIR
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -88,6 +88,42 @@ def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     return song, lyrics, output
 
 
+def resolve_stems_for_output(
+    song_path: Path,
+    vocals_path: Path,
+    instrumental_path: str | None,
+) -> tuple[Path, Path]:
+    """Resolve vocal and instrumental stems for final karaoke mp4.
+    
+    If --instrumental is provided, use it directly.
+    Otherwise, look for stems in the standard cache location.
+    
+    Returns:
+        (vocals_path, instrumental_path) as resolved Paths
+    
+    Raises:
+        FileNotFoundError: If either stem is missing
+    """
+    from audio.separator import cached_stem_paths
+    
+    # If instrumental provided explicitly, use it and assume vocals are the input
+    if instrumental_path:
+        return vocals_path, Path(instrumental_path)
+    
+    # Otherwise, look for cached stems from the vocals (or song) file
+    stem_info = cached_stem_paths(str(vocals_path))
+    instrumental = Path(stem_info["instrumental"])
+    
+    if not instrumental.exists():
+        raise FileNotFoundError(
+            f"Instrumental stem not found: {instrumental}\n"
+            f"Phase 5 requires both vocals (for alignment) and instrumental (for final mix).\n"
+            f"Provide via: --instrumental /path/to/instrumental.wav"
+        )
+    
+    return vocals_path, instrumental
+
+
 def resolve_render_path(args: argparse.Namespace) -> Path:
     """Resolve the JSON path used for render-only mode."""
     if not args.output:
@@ -149,18 +185,84 @@ def run_animate_only(
     return output_dir
 
 
-def run_pipeline(args: argparse.Namespace) -> None:
-    if args.align_only and args.render_only:
-        raise ValueError("--align-only and --render-only cannot be used together.")
-    if args.align_only and args.animate_only:
-        raise ValueError("--align-only and --animate-only cannot be used together.")
-    if args.render_only and args.animate_only:
-        raise ValueError("--render-only and --animate-only cannot be used together.")
+def run_full_pipeline(
+    song_path: Path,
+    lyrics_path: Path,
+    instrumental_path: Path | None,
+    output_path: Path,
+    language: str,
+    fps: int,
+    visible_lines: int,
+) -> Path:
+    """Full karaoke mp4 pipeline: align → animate → mux (Phase 1–5).
+    
+    Orchestrates the complete workflow:
+    1. Parse lyrics and force-align to vocals (Phase 1–2) → JSON
+    2. Render animated frames from JSON (Phase 3–4) → PNG sequence
+    3. Mux frames + instrumental audio (Phase 5) → final mp4
+    
+    Args:
+        song_path: Path to vocals stem (used for alignment)
+        lyrics_path: Path to raw lyrics text file
+        instrumental_path: Path to instrumental audio (for final mix)
+        output_path: Path where final karaoke mp4 should be saved
+        language: Language code for alignment (e.g., "hi" for Hindi)
+        fps: Frame rate for animation (default 30)
+        visible_lines: Number of lyric lines visible per frame (default 1)
+    
+    Returns:
+        Path to final karaoke mp4 file
+    
+    Raises:
+        FileNotFoundError: If inputs don't exist
+        ValueError: If parameters are invalid
+    """
+    # Step 1: Align lyrics to vocals → produce timed JSON
+    print(f"📍 Phase 1–2: Aligning lyrics to vocals...")
+    json_path = OUTPUT_DIR / f"{lyrics_path.stem}_synced.json"
+    run_align_pipeline(song_path, lyrics_path, json_path, language)
+    
+    # Step 2: Animate lyrics from JSON → produce frame sequence
+    print(f"📍 Phase 3–4: Rendering animated frames...")
+    animation_dir = OUTPUT_DIR / "animation_frames" / lyrics_path.stem
+    run_animate_only(json_path, animation_dir, fps, visible_lines)
+    
+    # Step 3: Mux frames + instrumental audio → produce final mp4
+    print(f"📍 Phase 5: Muxing video and audio...")
+    from export.muxer import mux_karaoke
 
+    _, instrumental = resolve_stems_for_output(
+        song_path,
+        song_path,
+        str(instrumental_path) if instrumental_path else None,
+    )
+
+    final_mp4 = mux_karaoke(animation_dir, instrumental, output_path, fps=fps)
+    print(f"✅ Karaoke mp4 saved to {final_mp4}")
+
+    return final_mp4
+
+
+def run_pipeline(args: argparse.Namespace) -> None:
+    """Main orchestrator: route to appropriate pipeline based on CLI args."""
+    # Validate mutually exclusive modes
+    count = sum([
+        args.align_only,
+        args.render_only,
+        args.animate_only,
+    ])
+    if count > 1:
+        raise ValueError(
+            "Only one of --align-only, --render-only, or --animate-only can be used."
+        )
+
+    # Handle render-only mode (static frames from existing JSON)
     if args.render_only:
         json_path = resolve_render_path(args)
         run_render_only(json_path, Path(args.render_dir) if args.render_dir else None)
         return
+    
+    # Handle animate-only mode (animated frames from existing JSON)
     if args.animate_only:
         json_path = resolve_render_path(args)
         run_animate_only(
@@ -171,6 +273,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
         )
         return
 
+    # Resolve paths for main pipeline (alignment + rendering + optionally muxing)
     song_path, lyrics_path, output_path = resolve_paths(args)
 
     if not song_path.exists():
@@ -180,24 +283,46 @@ def run_pipeline(args: argparse.Namespace) -> None:
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # Phase 1+ default: align lyrics to vocals and export JSON
-    if args.align_only or output_path.suffix.lower() == ".json":
+    # Detect output format and route to appropriate pipeline
+    output_suffix = output_path.suffix.lower()
+    
+    # JSON output → align-only mode
+    if args.align_only or output_suffix == ".json":
         result = run_align_pipeline(song_path, lyrics_path, output_path, args.language)
         print(f"✅ Synced lyrics saved to {result}")
         return
-
-    raise NotImplementedError(
-        "Full karaoke mp4 export is planned for Phase 5. "
-        "Use --align-only or an .json output path for now."
+    
+    # MP4 output → full pipeline (Phase 1–5)
+    if output_suffix == ".mp4":
+        instrumental_path = Path(args.instrumental) if args.instrumental else None
+        run_full_pipeline(
+            song_path,
+            lyrics_path,
+            instrumental_path,
+            output_path,
+            args.language,
+            args.fps,
+            args.visible_lines,
+        )
+        return
+    
+    # Unsupported output format
+    raise ValueError(
+        f"Unsupported output format: {output_suffix}\n"
+        f"Supported: .json (alignment only), .mp4 (full pipeline)"
     )
 
 
 def main(argv: list[str] | None = None) -> int:
+    """CLI entry point."""
     parser = build_parser()
     args = parser.parse_args(argv)
 
     try:
         run_pipeline(args)
+    except KeyboardInterrupt:
+        print("\n⚠️  Pipeline interrupted by user.", file=sys.stderr)
+        return 130
     except Exception as e:
         print(f"❌ Pipeline failed: {e}", file=sys.stderr)
         return 1
