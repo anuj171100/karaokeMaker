@@ -30,6 +30,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Output path for synced lyrics JSON or final karaoke mp4.",
     )
     parser.add_argument(
+        "--render-only",
+        action="store_true",
+        help="Render static lyric frames from an existing aligned JSON file.",
+    )
+    parser.add_argument(
+        "--render-dir",
+        help="Directory to save rendered lyric frames when using --render-only.",
+    )
+    parser.add_argument(
         "--language",
         default=DEFAULT_LANGUAGE,
         help=f"Alignment language code (default: {DEFAULT_LANGUAGE}).",
@@ -58,6 +67,13 @@ def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
     return song, lyrics, output
 
 
+def resolve_render_path(args: argparse.Namespace) -> Path:
+    """Resolve the JSON path used for render-only mode."""
+    if not args.output:
+        raise ValueError("--output is required when using --render-only.")
+    return Path(args.output)
+
+
 def run_align_pipeline(
     song_path: Path, lyrics_path: Path, output_path: Path, language: str
 ) -> Path:
@@ -77,7 +93,28 @@ def run_align_pipeline(
     return output_path
 
 
+def run_render_only(json_path: Path, render_dir: Path | None) -> Path:
+    from visual.renderer import render_lyrics_frames_from_json
+
+    if not json_path.exists():
+        raise FileNotFoundError(f"Aligned JSON file not found: {json_path}")
+
+    output_dir = render_dir if render_dir else OUTPUT_DIR / "frames" / json_path.stem
+    output_dir.mkdir(parents=True, exist_ok=True)
+    saved_frames = render_lyrics_frames_from_json(json_path, output_dir)
+    print(f"✅ Rendered {len(saved_frames)} lyric frames to {output_dir}")
+    return output_dir
+
+
 def run_pipeline(args: argparse.Namespace) -> None:
+    if args.align_only and args.render_only:
+        raise ValueError("--align-only and --render-only cannot be used together.")
+
+    if args.render_only:
+        json_path = resolve_render_path(args)
+        run_render_only(json_path, Path(args.render_dir) if args.render_dir else None)
+        return
+
     song_path, lyrics_path, output_path = resolve_paths(args)
 
     if not song_path.exists():

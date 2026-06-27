@@ -15,17 +15,17 @@ VOCALS_DIR = RESOURCES_DIR / "vocals"
 # JSON schema contract between alignment and render
 LYRICS_SYNC_SCHEMA = PROJECT_ROOT / "schemas" / "lyrics_sync.schema.json"
 
-# Visual defaults (used from Phase 3 onward)
-CANVAS_WIDTH = 1920
-CANVAS_HEIGHT = 1080
-FPS = 30
-
-FONT_PATH = PROJECT_ROOT / "resources" / "fonts" / "NotoSansDevanagari-Regular.ttf"
-FONT_SIZE = 64
-
-COLOR_INACTIVE = "#AAAAAA"
-COLOR_ACTIVE = "#FFFFFF"
-COLOR_HIGHLIGHT = "#FFD700"
+# Visual render defaults (used from Phase 3 onward)
+RENDER_CANVAS_WIDTH = 1920
+RENDER_CANVAS_HEIGHT = 1080
+RENDER_FPS = 30
+RENDER_BG_COLOR = "#121212"
+RENDER_FONT_NAME = "DejaVuSans.ttf"
+RENDER_FONT_PATH = None
+RENDER_FONT_SIZE = 64
+RENDER_COLOR_INACTIVE = "#AAAAAA"
+RENDER_COLOR_ACTIVE = "#FFFFFF"
+RENDER_COLOR_HIGHLIGHT = "#FFD700"
 
 # Alignment
 DEFAULT_LANGUAGE = "hi"
