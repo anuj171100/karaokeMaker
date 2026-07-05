@@ -1,7 +1,6 @@
 import json
 from difflib import SequenceMatcher
 
-
 def _find_line_match(original_line: str, aligned_segments: list) -> tuple[int, int]:
     """Find which aligned segments correspond to an original lyric line.
     

@@ -1,8 +1,7 @@
 import argparse
 import sys
 from pathlib import Path
-
-from config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, RENDER_FPS, STEMS_DIR, VOCALS_DIR
+from utils.config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, RENDER_FPS, STEMS_DIR, VOCALS_DIR
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -23,7 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--lyrics",
-        help="Path to raw lyrics text file.",
+        help="Path to raw lyrics text file (optional; transcribes audio when omitted).",
     )
     parser.add_argument(
         "--output",
@@ -72,19 +71,20 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path, Path]:
+def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path | None, Path]:
     """Resolve CLI paths, handling both full-mix and pre-separated stems."""
     if args.vocals:
         song = Path(args.vocals)
     else:
         song = Path(args.song) if args.song else VOCALS_DIR / "silsile.mp3"
 
-    lyrics = Path(args.lyrics) if args.lyrics else LYRICS_DIR / "silsile.txt"
-    output = (
-        Path(args.output)
-        if args.output
-        else OUTPUT_DIR / f"{lyrics.stem}.json"
-    )
+    lyrics = Path(args.lyrics) if args.lyrics else None
+    if args.output:
+        output = Path(args.output)
+    elif lyrics:
+        output = OUTPUT_DIR / f"{lyrics.stem}.json"
+    else:
+        output = OUTPUT_DIR / f"{song.stem}.json"
     return song, lyrics, output
 
 
@@ -132,21 +132,26 @@ def resolve_render_path(args: argparse.Namespace) -> Path:
 
 
 def run_align_pipeline(
-    song_path: Path, lyrics_path: Path, output_path: Path, language: str
+    song_path: Path, lyrics_path: Path | None, output_path: Path, language: str
 ) -> Path:
-    """Parse lyrics, force-align to audio, and write timed JSON with line structure (Phase 2)."""
-    from alignment import force_align_audio
-    from ingestion import parse_lyrics
-    from json_builder import build_lyrics_json_with_line_structure
+    """Align or transcribe audio and write timed JSON."""
+    from utils.alignment import force_align_audio
+    from utils.ingestion import parse_lyrics
+    from utils.json_builder import build_lyrics_json, build_lyrics_json_with_line_structure
 
-    parsed = parse_lyrics(lyrics_path)
-    aligned = force_align_audio(str(song_path), parsed["text"], language=language)
-    build_lyrics_json_with_line_structure(
-        aligned,
-        parsed["lines"],
-        str(output_path),
-        track_name=lyrics_path.stem
-    )
+    if lyrics_path:
+        parsed = parse_lyrics(lyrics_path)
+        aligned = force_align_audio(str(song_path), parsed["text"], language=language)
+        build_lyrics_json_with_line_structure(
+            aligned,
+            parsed["lines"],
+            str(output_path),
+            track_name=lyrics_path.stem,
+        )
+    else:
+        print("ℹ️  No lyrics file provided — transcribing audio.")
+        aligned = force_align_audio(str(song_path), None, language=language)
+        build_lyrics_json(aligned, str(output_path), track_name=song_path.stem)
     return output_path
 
 
@@ -187,7 +192,7 @@ def run_animate_only(
 
 def run_full_pipeline(
     song_path: Path,
-    lyrics_path: Path,
+    lyrics_path: Path | None,
     instrumental_path: Path | None,
     output_path: Path,
     language: str,
@@ -217,14 +222,16 @@ def run_full_pipeline(
         FileNotFoundError: If inputs don't exist
         ValueError: If parameters are invalid
     """
+    track_stem = lyrics_path.stem if lyrics_path else song_path.stem
+
     # Step 1: Align lyrics to vocals → produce timed JSON
     print(f"📍 Phase 1–2: Aligning lyrics to vocals...")
-    json_path = OUTPUT_DIR / f"{lyrics_path.stem}_synced.json"
+    json_path = OUTPUT_DIR / f"{track_stem}_synced.json"
     run_align_pipeline(song_path, lyrics_path, json_path, language)
-    
+
     # Step 2: Animate lyrics from JSON → produce frame sequence
     print(f"📍 Phase 3–4: Rendering animated frames...")
-    animation_dir = OUTPUT_DIR / "animation_frames" / lyrics_path.stem
+    animation_dir = OUTPUT_DIR / "animation_frames" / track_stem
     run_animate_only(json_path, animation_dir, fps, visible_lines)
     
     # Step 3: Mux frames + instrumental audio → produce final mp4
@@ -278,7 +285,7 @@ def run_pipeline(args: argparse.Namespace) -> None:
 
     if not song_path.exists():
         raise FileNotFoundError(f"Song/audio file not found: {song_path}")
-    if not lyrics_path.exists():
+    if lyrics_path and not lyrics_path.exists():
         raise FileNotFoundError(f"Lyrics file not found: {lyrics_path}")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)

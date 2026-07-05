@@ -5,7 +5,6 @@ Future: integrate a modern separator tool (ffmpeg-based or similar).
 """
 
 from pathlib import Path
-
 from config import STEMS_DIR
 
 
