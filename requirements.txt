@@ -1,6 +1,7 @@
 # Phase 0 — lyrics alignment pipeline
 stable-ts
 torch
+demucs
 Pillow
 ffmpeg
 yt-dlp

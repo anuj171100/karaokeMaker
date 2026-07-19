@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from .renderer import RenderConfig, render_lyric_frame, save_frame
-from config import RENDER_FPS
+from utils.config import RENDER_FPS
 
 
 @dataclass

@@ -31,5 +31,8 @@ RENDER_COLOR_HIGHLIGHT = "#FFD700"
 DEFAULT_LANGUAGE = "hi"
 STABLE_TS_MODEL = "base"
 
-# Audio separation (Phase 1 — currently using pre-separated stems)
+# Audio separation (Phase 1)
 SAMPLE_RATE = 44100
+SUPPORTED_AUDIO_INPUTS = {".mp3", ".webm", ".wav"}
+SEPARATION_MODEL = "htdemucs"
+SEPARATION_DEVICE = None  # None = auto-detect (cuda / mps / cpu)
