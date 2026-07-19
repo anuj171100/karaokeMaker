@@ -3,5 +3,4 @@ stable-ts
 torch
 Pillow
 ffmpeg
-ffprobe
 yt-dlp

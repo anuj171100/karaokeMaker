@@ -1,12 +1,10 @@
 from pathlib import Path
 
 import yt_dlp
-from yt_dlp.postprocessor import FFmpegPostProcessor
+from config import SONGS_DIR
+# from yt_dlp.postprocessor import FFmpegPostProcessor
 
-FFmpegPostProcessor._ffmpeg_location.set("/Users/vanshaj/work/karaokeMaker/env/lib/python3.12/site-packages/ffmpeg")
-
-SONGS_DIR = Path(__file__).resolve().parent.parent / "resources" / "songs"
-
+# FFmpegPostProcessor._ffmpeg_location.set("/Users/vanshaj/work/karaokeMaker/env/lib/python3.12/site-packages/ffmpeg")
 
 def download_audio(yt_url):
     """Download audio from a YouTube (or other supported) URL as mp3."""
@@ -17,7 +15,7 @@ def download_audio(yt_url):
         "outtmpl": str(SONGS_DIR / "%(title)s.%(ext)s"),
         "retries": 3,
         "geo_bypass": True,
-        "ffmpeg_location": "/Users/vanshaj/work/karaokeMaker/env/lib/python3.12/site-packages/ffmpeg",
+        # "ffmpeg_location": "/Users/vanshaj/work/karaokeMaker/env/lib/python3.12/site-packages/ffmpeg",
         # "postprocessors": [{
         #     "key": "FFmpegExtractAudio",
         #     "preferredcodec": "mp3",
@@ -28,7 +26,7 @@ def download_audio(yt_url):
         ydl.download([yt_url])
 
 def main():
-    yt_url = "https://youtu.be/5Eqb_-j3FDA?list=RD5Eqb_-j3FDA"
+    yt_url = "https://youtu.be/5Eqb_-j3FDA"
     download_audio(yt_url)
 
 
