@@ -108,6 +108,7 @@ out/
 
 # Archive and resources (custom project folders)
 archive/
+resources/
 
 # Files from project execution/output
 *.tmp
