@@ -1,32 +1,66 @@
 import json
 from difflib import SequenceMatcher
 
-def _find_line_match(original_line: str, aligned_segments: list) -> tuple[int, int]:
-    """Find which aligned segments correspond to an original lyric line.
-    
-    Returns: (start_segment_idx, end_segment_idx) or (-1, -1) if not found
+
+def _normalize_word(word: str) -> str:
+    return word.strip().lower().rstrip(".,!?;:'\"")
+
+
+def _flatten_aligned_words(aligned_segments: list) -> list[dict]:
+    words = []
+    for seg_idx, seg in enumerate(aligned_segments):
+        if getattr(seg, "words", None):
+            for word in seg.words:
+                text = word.word.strip()
+                if text:
+                    words.append(
+                        {
+                            "text": text,
+                            "start": word.start,
+                            "end": word.end,
+                            "seg_idx": seg_idx,
+                        }
+                    )
+    return words
+
+
+def _find_line_word_match(
+    original_line: str,
+    aligned_words: list[dict],
+    start_idx: int = 0,
+    *,
+    match_threshold: float = 0.7,
+) -> tuple[int, int]:
+    """Find a forward contiguous span of aligned words matching a lyric line.
+
+    Returns: (start_word_idx, end_word_idx) or (-1, -1) if not found.
     """
-    original_words = original_line.split()
+    original_tokens = [_normalize_word(word) for word in original_line.split()]
+    if not original_tokens:
+        return -1, -1
+
+    target_len = len(original_tokens)
+    max_window = target_len + 2
     best_match_ratio = 0
     best_start = -1
     best_end = -1
-    
-    # Try to find a contiguous span of segments that best matches the original line
-    for start_idx in range(len(aligned_segments)):
-        for end_idx in range(start_idx, min(start_idx + 5, len(aligned_segments))):
-            combined_text = " ".join(seg.text.strip() for seg in aligned_segments[start_idx:end_idx+1])
-            combined_words = combined_text.split()
-            
-            # Use sequence matching to find similarity
-            matcher = SequenceMatcher(None, original_words, combined_words)
+
+    for win_start in range(start_idx, len(aligned_words)):
+        win_limit = min(win_start + max_window, len(aligned_words))
+        for win_end in range(win_start, win_limit):
+            window_tokens = [
+                _normalize_word(aligned_words[i]["text"])
+                for i in range(win_start, win_end + 1)
+            ]
+            matcher = SequenceMatcher(None, original_tokens, window_tokens)
             ratio = matcher.ratio()
-            
+
             if ratio > best_match_ratio:
                 best_match_ratio = ratio
-                best_start = start_idx
-                best_end = end_idx
-    
-    if best_match_ratio > 0.7:  # threshold for matching
+                best_start = win_start
+                best_end = win_end
+
+    if best_match_ratio >= match_threshold:
         return best_start, best_end
     return -1, -1
 
@@ -45,15 +79,18 @@ def build_lyrics_json_with_line_structure(
         },
         "lyrics_data": [],
     }
-    
+
     aligned_segments = list(aligned_result.segments)
-    used_segments = set()
-    
+    aligned_words = _flatten_aligned_words(aligned_segments)
+    cursor = 0
+    matched_lines = 0
+
     for line_number, original_line in enumerate(original_lyrics_lines, 1):
-        start_idx, end_idx = _find_line_match(original_line, aligned_segments)
-        
+        start_idx, end_idx = _find_line_word_match(
+            original_line, aligned_words, cursor
+        )
+
         if start_idx == -1:
-            # Fallback: if no match found, create an entry with no timing
             line_data = {
                 "line_number": line_number,
                 "text": original_line.strip(),
@@ -62,49 +99,36 @@ def build_lyrics_json_with_line_structure(
                 "words": [],
             }
         else:
-            # Gather all words from the matched segments
-            original_words_set = set(original_line.split())
-            words = []
-            start_time = None
-            end_time = None
-            
-            for seg_idx in range(start_idx, end_idx + 1):
-                seg = aligned_segments[seg_idx]
-                used_segments.add(seg_idx)
-                
-                if start_time is None:
-                    start_time = seg.start
-                end_time = seg.end
-                
-                if getattr(seg, "words", None):
-                    for word in seg.words:
-                        word_text = word.word.strip()
-                        # Only include words that belong to this line
-                        if word_text and any(word_text.lower() in line_word.lower() or line_word.lower() in word_text.lower() for line_word in original_words_set):
-                            words.append(
-                                {
-                                    "text": word_text,
-                                    "start": round(word.start, 2),
-                                    "end": round(word.end, 2),
-                                }
-                            )
-            
+            matched_words = aligned_words[start_idx : end_idx + 1]
+            words = [
+                {
+                    "text": word["text"],
+                    "start": round(word["start"], 2),
+                    "end": round(word["end"], 2),
+                }
+                for word in matched_words
+            ]
             line_data = {
                 "line_number": line_number,
                 "text": original_line.strip(),
-                "start_timestamp": round(start_time, 2) if start_time else None,
-                "end_timestamp": round(end_time, 2) if end_time else None,
+                "start_timestamp": round(matched_words[0]["start"], 2),
+                "end_timestamp": round(matched_words[-1]["end"], 2),
                 "words": words,
             }
-        
+            cursor = end_idx + 1
+            matched_lines += 1
+
         final_data["lyrics_data"].append(line_data)
-    
+
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(final_data, f, ensure_ascii=False, indent=2)
-    
+
     print(f"✅ Success! Line-structured lyrics saved to {output_file}")
-    if len(used_segments) < len(aligned_segments):
-        print(f"⚠️  Note: {len(aligned_segments) - len(used_segments)} segments not matched to original lines")
+    unmatched_lines = len(original_lyrics_lines) - matched_lines
+    if unmatched_lines:
+        print(f"⚠️  Note: {unmatched_lines} lines not matched to aligned words")
+    if cursor < len(aligned_words):
+        print(f"⚠️  Note: {len(aligned_words) - cursor} aligned words not assigned to lines")
 
 
 def build_lyrics_json(
