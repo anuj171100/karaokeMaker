@@ -1,7 +1,7 @@
 import argparse
 import sys
 from pathlib import Path
-from utils.config import DEFAULT_LANGUAGE, LYRICS_DIR, OUTPUT_DIR, RENDER_FPS, STEMS_DIR, VOCALS_DIR
+from utils.config import DEFAULT_LANGUAGE, OUTPUT_DIR, VOCALS_DIR
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -9,8 +9,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="KaraokeMaker — generate synced lyrics and karaoke video from a song."
     )
     parser.add_argument(
+        "--youtube",
+        help="YouTube URL — downloads audio, separates stems, and runs the pipeline.",
+    )
+    parser.add_argument(
         "--song",
-        help="Path to source audio (full mix or vocals stem until Phase 1 separation is wired).",
+        help="Path to source audio (full mix; stems are separated automatically for mp4).",
     )
     parser.add_argument(
         "--vocals",
@@ -68,24 +72,71 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Run lyrics alignment and JSON export only (default until later phases).",
     )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Re-run stem separation even when cached vocals/instrumental exist.",
+    )
     return parser
 
 
-def resolve_paths(args: argparse.Namespace) -> tuple[Path, Path | None, Path]:
-    """Resolve CLI paths, handling both full-mix and pre-separated stems."""
-    if args.vocals:
-        song = Path(args.vocals)
-    else:
-        song = Path(args.song) if args.song else VOCALS_DIR / "silsile.mp3"
-
-    lyrics = Path(args.lyrics) if args.lyrics else None
+def resolve_output_path(args: argparse.Namespace, track_stem: str) -> Path:
+    """Resolve the output JSON or mp4 path from CLI args."""
     if args.output:
-        output = Path(args.output)
-    elif lyrics:
-        output = OUTPUT_DIR / f"{lyrics.stem}.json"
-    else:
-        output = OUTPUT_DIR / f"{song.stem}.json"
-    return song, lyrics, output
+        return Path(args.output)
+    if args.align_only:
+        return OUTPUT_DIR / f"{track_stem}.json"
+    if args.youtube:
+        return OUTPUT_DIR / f"{track_stem}_karaoke.mp4"
+    return OUTPUT_DIR / f"{track_stem}.json"
+
+
+def resolve_vocals_and_instrumental(
+    args: argparse.Namespace,
+    *,
+    need_instrumental: bool,
+) -> tuple[Path, Path | None]:
+    """Resolve vocals (for alignment) and optional instrumental (for mp4 muxing)."""
+    from audio.separator import separate_audio
+    from utils.youtube_downloader import download_audio
+
+    if args.youtube and args.song:
+        raise ValueError("Use only one of --youtube and --song.")
+
+    if args.vocals:
+        vocals = Path(args.vocals)
+        if args.instrumental:
+            return vocals, Path(args.instrumental)
+        if need_instrumental:
+            _, instrumental = resolve_stems_for_output(
+                vocals,
+                vocals,
+                args.instrumental,
+            )
+            return vocals, instrumental
+        return vocals, None
+
+    if args.youtube:
+        source = download_audio(args.youtube)
+        stems = separate_audio(str(source), force=args.no_cache)
+        vocals = Path(stems["vocals"])
+        instrumental = Path(stems["instrumental"]) if need_instrumental else None
+        return vocals, instrumental
+
+    if args.song:
+        source = Path(args.song)
+        if not source.exists():
+            raise FileNotFoundError(f"Song/audio file not found: {source}")
+        if need_instrumental:
+            stems = separate_audio(str(source), force=args.no_cache)
+            return Path(stems["vocals"]), Path(stems["instrumental"])
+        return source, None
+
+    vocals = VOCALS_DIR / "silsile.mp3"
+    if need_instrumental:
+        _, instrumental = resolve_stems_for_output(vocals, vocals, args.instrumental)
+        return vocals, instrumental
+    return vocals, None
 
 
 def resolve_stems_for_output(
@@ -280,30 +331,41 @@ def run_pipeline(args: argparse.Namespace) -> None:
         )
         return
 
-    # Resolve paths for main pipeline (alignment + rendering + optionally muxing)
-    song_path, lyrics_path, output_path = resolve_paths(args)
-
-    if not song_path.exists():
-        raise FileNotFoundError(f"Song/audio file not found: {song_path}")
+    lyrics_path = Path(args.lyrics) if args.lyrics else None
     if lyrics_path and not lyrics_path.exists():
         raise FileNotFoundError(f"Lyrics file not found: {lyrics_path}")
 
+    default_stem = (
+        lyrics_path.stem
+        if lyrics_path
+        else "karaoke" if args.youtube or args.song else "silsile"
+    )
+    output_path = resolve_output_path(args, default_stem)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     # Detect output format and route to appropriate pipeline
     output_suffix = output_path.suffix.lower()
-    
+    need_instrumental = output_suffix == ".mp4"
+    vocals_path, instrumental_path = resolve_vocals_and_instrumental(
+        args,
+        need_instrumental=need_instrumental,
+    )
+
+    if not vocals_path.exists():
+        raise FileNotFoundError(f"Vocals/audio file not found: {vocals_path}")
+
     # JSON output → align-only mode
     if args.align_only or output_suffix == ".json":
-        result = run_align_pipeline(song_path, lyrics_path, output_path, args.language)
+        result = run_align_pipeline(
+            vocals_path, lyrics_path, output_path, args.language
+        )
         print(f"✅ Synced lyrics saved to {result}")
         return
-    
+
     # MP4 output → full pipeline (Phase 1–5)
     if output_suffix == ".mp4":
-        instrumental_path = Path(args.instrumental) if args.instrumental else None
         run_full_pipeline(
-            song_path,
+            vocals_path,
             lyrics_path,
             instrumental_path,
             output_path,
