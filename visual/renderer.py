@@ -4,7 +4,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from config import (
+from utils.config import (
     RENDER_BG_COLOR,
     RENDER_CANVAS_HEIGHT,
     RENDER_CANVAS_WIDTH,
