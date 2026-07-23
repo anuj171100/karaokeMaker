@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +11,20 @@ from utils.config import (
     RENDER_COLOR_ACTIVE,
     RENDER_COLOR_HIGHLIGHT,
     RENDER_COLOR_INACTIVE,
+    RENDER_COLOR_SPOKEN,
+    RENDER_COLOR_SPOKEN_STROKE,
+    RENDER_COLOR_UNSPOKEN,
     RENDER_FONT_NAME,
     RENDER_FONT_PATH,
     RENDER_FONT_SIZE,
+    RENDER_SPOKEN_STROKE_WIDTH,
+)
+
+_FONT_CANDIDATES = (
+    "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+    "/System/Library/Fonts/Helvetica.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 )
 
 
@@ -25,29 +36,90 @@ class RenderConfig:
     font_name: str = RENDER_FONT_NAME
     font_path: str | Path | None = RENDER_FONT_PATH
     font_size: int = RENDER_FONT_SIZE
+    color_unspoken: str = RENDER_COLOR_UNSPOKEN
+    color_spoken: str = RENDER_COLOR_SPOKEN
+    color_spoken_stroke: str = RENDER_COLOR_SPOKEN_STROKE
+    spoken_stroke_width: int = RENDER_SPOKEN_STROKE_WIDTH
     color_inactive: str = RENDER_COLOR_INACTIVE
     color_active: str = RENDER_COLOR_ACTIVE
     color_highlight: str = RENDER_COLOR_HIGHLIGHT
     line_spacing_ratio: float = 1.4
+    font_candidates: tuple[str | Path, ...] = field(default_factory=lambda: _FONT_CANDIDATES)
 
     def load_font(self) -> ImageFont.FreeTypeFont:
+        candidates: list[str | Path] = []
         if self.font_path:
+            candidates.append(self.font_path)
+        candidates.extend(self.font_candidates)
+        candidates.append(self.font_name)
+
+        for candidate in candidates:
+            path = Path(candidate)
+            if path.is_file():
+                try:
+                    return ImageFont.truetype(str(path), self.font_size)
+                except OSError:
+                    continue
             try:
-                return ImageFont.truetype(str(self.font_path), self.font_size)
-            except Exception:
-                pass
+                return ImageFont.truetype(str(candidate), self.font_size)
+            except OSError:
+                continue
 
-        try:
-            return ImageFont.truetype(self.font_name, self.font_size)
-        except Exception:
-            return ImageFont.load_default()
+        raise RuntimeError(
+            "No usable font found. Install a system font or set RENDER_FONT_PATH in utils/config.py."
+        )
 
 
-def _draw_centered_text(draw: ImageDraw.Draw, text: str, font: ImageFont.FreeTypeFont, x: int, y: int, fill: str):
-    bbox = draw.textbbox((0, 0), text, font=font)
-    text_w = bbox[2] - bbox[0]
-    text_h = bbox[3] - bbox[1]
-    draw.text((x - text_w / 2, y - text_h / 2), text, font=font, fill=fill)
+def _get_text_width(text: str, font: ImageFont.FreeTypeFont) -> int:
+    if not text:
+        return 0
+    bbox = font.getbbox(text)
+    return bbox[2] - bbox[0]
+
+
+def _split_line_for_progress(line: str, progress: float) -> tuple[str, str]:
+    split_at = int(len(line) * max(0.0, min(1.0, progress)))
+    return line[:split_at], line[split_at:]
+
+
+def _draw_karaoke_line(
+    draw: ImageDraw.ImageDraw,
+    center_x: int,
+    y: int,
+    spoken: str,
+    unspoken: str,
+    font: ImageFont.FreeTypeFont,
+    config: RenderConfig,
+) -> None:
+    spoken = spoken or ""
+    unspoken = unspoken or ""
+    full_text = spoken + unspoken
+    if not full_text:
+        return
+
+    full_width = _get_text_width(full_text, font)
+    x = center_x - full_width / 2
+
+    if spoken:
+        draw.text(
+            (x, y),
+            spoken,
+            font=font,
+            fill=config.color_spoken,
+            anchor="lm",
+            stroke_width=config.spoken_stroke_width,
+            stroke_fill=config.color_spoken_stroke,
+        )
+        x += _get_text_width(spoken, font)
+
+    if unspoken:
+        draw.text(
+            (x, y),
+            unspoken,
+            font=font,
+            fill=config.color_unspoken,
+            anchor="lm",
+        )
 
 
 def render_lyric_frame(
@@ -61,6 +133,8 @@ def render_lyric_frame(
             "visible_lines": ["line 1", "line 2"],
             "active_line_index": 0,
             "highlight_progress": 0.0,
+            "spoken_text": "Paas aane ",      # optional, preferred for animation
+            "unspoken_text": "ko mere",       # optional, preferred for animation
         }
     """
     config = config or RenderConfig()
@@ -68,34 +142,24 @@ def render_lyric_frame(
     draw = ImageDraw.Draw(image)
     font = config.load_font()
 
+    visible_lines = state.get("visible_lines", [])
+    active_idx = state.get("active_line_index", 0)
     line_spacing = int(config.font_size * config.line_spacing_ratio)
     center_x = config.canvas_width // 2
-    base_y = config.canvas_height // 2 - (len(state["visible_lines"]) - 1) * line_spacing // 2
+    base_y = config.canvas_height // 2 - (len(visible_lines) - 1) * line_spacing // 2
 
-    for idx, line in enumerate(state["visible_lines"]):
+    for idx, line in enumerate(visible_lines):
         y = base_y + idx * line_spacing
-        if idx == state["active_line_index"]:
-            draw.text((center_x, y), line, font=font, fill=config.color_inactive, anchor="mm")
-            progress_width = _get_text_width(line, font) * state["highlight_progress"]
-            highlight_mask = Image.new("RGBA", (config.canvas_width, config.canvas_height), (0, 0, 0, 0))
-            mask_draw = ImageDraw.Draw(highlight_mask)
-            mask_draw.rectangle(
-                [
-                    (center_x - _get_text_width(line, font) / 2, y - config.font_size / 2),
-                    (center_x - _get_text_width(line, font) / 2 + progress_width, y + config.font_size / 2),
-                ],
-                fill=config.color_highlight,
-            )
-            image = Image.alpha_composite(image.convert("RGBA"), highlight_mask).convert("RGB")
-            draw.text((center_x, y), line, font=font, fill=config.color_active, anchor="mm")
+        if idx == active_idx:
+            spoken = state.get("spoken_text")
+            unspoken = state.get("unspoken_text")
+            if spoken is None and unspoken is None:
+                spoken, unspoken = _split_line_for_progress(line, state.get("highlight_progress", 0.0))
+            _draw_karaoke_line(draw, center_x, y, spoken or "", unspoken or "", font, config)
         else:
-            _draw_centered_text(draw, line, font, center_x, y, fill=config.color_inactive)
+            draw.text((center_x, y), line, font=font, fill=config.color_inactive, anchor="mm")
 
     return image
-
-
-def _get_text_width(text: str, font: ImageFont.FreeTypeFont) -> int:
-    return font.getbbox(text)[2] - font.getbbox(text)[0]
 
 
 def save_frame(image: Image.Image, path: Path) -> None:
@@ -119,10 +183,13 @@ def render_lyrics_frames_from_json(
     config = config or RenderConfig()
 
     for idx, line in enumerate(lyrics_data, start=1):
+        line_text = line.get("text", "")
         state = {
-            "visible_lines": [line.get("text", "")],
+            "visible_lines": [line_text],
             "active_line_index": 0,
             "highlight_progress": 0.0,
+            "spoken_text": "",
+            "unspoken_text": line_text,
         }
         image = render_lyric_frame(state, config=config)
         frame_name = f"frame_{idx:03d}_line_{line.get('line_number', idx):03d}.png"
