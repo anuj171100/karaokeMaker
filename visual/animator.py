@@ -44,76 +44,12 @@ def _find_active_line_index(lyrics_data: list[dict[str, Any]], timestamp: float)
     return active_idx
 
 
-def _word_progress(line: dict[str, Any], timestamp: float) -> float:
-    words = line.get("words", [])
+def _line_progress(line: dict[str, Any], timestamp: float) -> float:
     start = _line_start_time(line)
     end = _line_end_time(line)
-
-    if not words or end <= start:
-        if end <= start:
-            return 0.0
-        return max(0.0, min(1.0, (timestamp - start) / (end - start)))
-
-    total_chars = sum(len(str(word.get("text", ""))) for word in words)
-    if total_chars == 0:
-        return max(0.0, min(1.0, (timestamp - start) / (end - start)))
-
-    elapsed_chars = 0.0
-    for word in words:
-        word_text = str(word.get("text", ""))
-        word_start = float(word.get("start", 0.0) or 0.0)
-        word_end = float(word.get("end", 0.0) or 0.0)
-        if timestamp < word_start:
-            break
-        if word_start <= timestamp <= word_end and word_end > word_start:
-            progress_in_word = (timestamp - word_start) / (word_end - word_start)
-            elapsed_chars += len(word_text) * progress_in_word
-            return max(0.0, min(1.0, elapsed_chars / total_chars))
-        elapsed_chars += len(word_text)
-
-    return 1.0
-
-
-def _split_line_text(line: dict[str, Any], timestamp: float) -> tuple[str, str]:
-    text = str(line.get("text", ""))
-    words = line.get("words", [])
-    if not text:
-        return "", ""
-    if not words:
-        progress = _word_progress(line, timestamp)
-        split_at = int(len(text) * progress)
-        return text[:split_at], text[split_at:]
-
-    cursor = 0
-    spoken_end = 0
-    for word in words:
-        word_text = str(word.get("text", ""))
-        if not word_text:
-            continue
-
-        while cursor < len(text) and text[cursor].isspace():
-            cursor += 1
-
-        word_pos = text.find(word_text, cursor)
-        if word_pos == -1:
-            break
-
-        word_start_idx = word_pos
-        word_end_idx = word_pos + len(word_text)
-        word_start = float(word.get("start", 0.0) or 0.0)
-        word_end = float(word.get("end", 0.0) or 0.0)
-
-        if timestamp >= word_end:
-            spoken_end = word_end_idx
-            cursor = word_end_idx
-            continue
-        if word_start <= timestamp <= word_end and word_end > word_start:
-            progress_in_word = (timestamp - word_start) / (word_end - word_start)
-            spoken_end = word_start_idx + int(len(word_text) * progress_in_word)
-            break
-        break
-
-    return text[:spoken_end], text[spoken_end:]
+    if end <= start:
+        return 0.0
+    return max(0.0, min(1.0, (timestamp - start) / (end - start)))
 
 
 def _frame_state_at_time(
@@ -121,8 +57,7 @@ def _frame_state_at_time(
 ) -> dict[str, Any]:
     active_idx = _find_active_line_index(lyrics_data, timestamp)
     active_line = lyrics_data[active_idx] if lyrics_data else {}
-    progress = _word_progress(active_line, timestamp)
-    spoken_text, unspoken_text = _split_line_text(active_line, timestamp)
+    progress = _line_progress(active_line, timestamp)
 
     visible_lines = [
         lyrics_data[i].get("text", "")
@@ -133,8 +68,6 @@ def _frame_state_at_time(
         "visible_lines": visible_lines,
         "active_line_index": 0,
         "highlight_progress": progress,
-        "spoken_text": spoken_text,
-        "unspoken_text": unspoken_text,
     }
 
 

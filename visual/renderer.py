@@ -70,16 +70,10 @@ class RenderConfig:
         )
 
 
-def _get_text_width(text: str, font: ImageFont.FreeTypeFont) -> int:
+def _get_text_width(text: str, font: ImageFont.FreeTypeFont) -> float:
     if not text:
-        return 0
-    bbox = font.getbbox(text)
-    return bbox[2] - bbox[0]
-
-
-def _split_line_for_progress(line: str, progress: float) -> tuple[str, str]:
-    split_at = int(len(line) * max(0.0, min(1.0, progress)))
-    return line[:split_at], line[split_at:]
+        return 0.0
+    return font.getlength(text)
 
 
 def _draw_karaoke_line(
@@ -122,6 +116,57 @@ def _draw_karaoke_line(
         )
 
 
+def _draw_karaoke_line_smooth(
+    image: Image.Image,
+    center_x: float,
+    y: float,
+    text: str,
+    progress: float,
+    font: ImageFont.FreeTypeFont,
+    config: RenderConfig,
+) -> None:
+    if not text:
+        return
+
+    progress = max(0.0, min(1.0, progress))
+    full_width = _get_text_width(text, font)
+    x = center_x - full_width / 2
+
+    draw = ImageDraw.Draw(image)
+    draw.text((x, y), text, font=font, fill=config.color_unspoken, anchor="lm")
+
+    if progress <= 0:
+        return
+
+    highlight_width = full_width * progress
+    bbox = font.getbbox(text)
+    text_height = bbox[3] - bbox[1]
+    pad = config.spoken_stroke_width + 4
+
+    layer_w = int(full_width + pad * 2) + 1
+    layer_h = int(text_height + pad * 2) + 1
+    layer = Image.new("RGBA", (layer_w, layer_h), (0, 0, 0, 0))
+    layer_draw = ImageDraw.Draw(layer)
+    layer_draw.text(
+        (pad, layer_h / 2),
+        text,
+        font=font,
+        fill=config.color_spoken,
+        anchor="lm",
+        stroke_width=config.spoken_stroke_width,
+        stroke_fill=config.color_spoken_stroke,
+    )
+
+    clip_w = min(int(highlight_width + pad + 0.5), layer_w)
+    if clip_w <= 0:
+        return
+
+    clipped = layer.crop((0, 0, clip_w, layer_h))
+    paste_x = int(x - pad)
+    paste_y = int(y - layer_h / 2)
+    image.paste(clipped, (paste_x, paste_y), clipped)
+
+
 def render_lyric_frame(
     state: dict[str, Any],
     config: RenderConfig | None = None,
@@ -132,9 +177,9 @@ def render_lyric_frame(
         state: {
             "visible_lines": ["line 1", "line 2"],
             "active_line_index": 0,
-            "highlight_progress": 0.0,
-            "spoken_text": "Paas aane ",      # optional, preferred for animation
-            "unspoken_text": "ko mere",       # optional, preferred for animation
+            "highlight_progress": 0.0,        # preferred for animation (smooth pixel sweep)
+            "spoken_text": "Paas aane ",      # optional, discrete split (static previews)
+            "unspoken_text": "ko mere",       # optional, discrete split (static previews)
         }
     """
     config = config or RenderConfig()
@@ -153,9 +198,12 @@ def render_lyric_frame(
         if idx == active_idx:
             spoken = state.get("spoken_text")
             unspoken = state.get("unspoken_text")
-            if spoken is None and unspoken is None:
-                spoken, unspoken = _split_line_for_progress(line, state.get("highlight_progress", 0.0))
-            _draw_karaoke_line(draw, center_x, y, spoken or "", unspoken or "", font, config)
+            if spoken is not None or unspoken is not None:
+                _draw_karaoke_line(draw, center_x, y, spoken or "", unspoken or "", font, config)
+            else:
+                _draw_karaoke_line_smooth(
+                    image, center_x, y, line, state.get("highlight_progress", 0.0), font, config
+                )
         else:
             draw.text((center_x, y), line, font=font, fill=config.color_inactive, anchor="mm")
 
