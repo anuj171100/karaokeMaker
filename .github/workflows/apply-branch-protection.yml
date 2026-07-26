@@ -1,0 +1,33 @@
+name: Apply branch protection
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/settings.xml
+      - scripts/apply_github_settings.py
+      - .github/workflows/apply-branch-protection.yml
+  workflow_dispatch:
+
+# GITHUB_TOKEN cannot use administration scope; branch protection updates
+# require a fine-grained PAT stored as BRANCH_PROTECTION_PAT.
+permissions:
+  contents: read
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply settings.xml to GitHub
+        env:
+          GITHUB_TOKEN: ${{ secrets.BRANCH_PROTECTION_PAT }}
+        run: |
+          if [ -z "$GITHUB_TOKEN" ]; then
+            echo "::error::Missing BRANCH_PROTECTION_PAT secret."
+            echo "::error::Create a fine-grained PAT with Repository Administration: Read and write for this repo."
+            exit 1
+          fi
+          python3 scripts/apply_github_settings.py

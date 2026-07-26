@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Branch protection policy for this repository.
+  Applied to GitHub via scripts/apply_github_settings.py or the
+  apply-branch-protection workflow when this file changes on main.
+-->
+<repository-settings>
+  <branch-protection>
+    <branch name="main">
+      <!-- Block direct pushes; changes must go through a pull request. -->
+      <require-pull-request-before-merge>true</require-pull-request-before-merge>
+
+      <pull-request-reviews>
+        <!-- At least one approving review before merge. -->
+        <required-approving-review-count>1</required-approving-review-count>
+
+        <!--
+          Approval must come from someone other than the author of the latest
+          push (GitHub: require_last_push_approval).
+        -->
+        <require-last-push-approval>true</require-last-push-approval>
+
+        <!-- New commits invalidate prior approvals. -->
+        <dismiss-stale-reviews>true</dismiss-stale-reviews>
+      </pull-request-reviews>
+
+      <!-- Admins can bypass branch protection (merge/push without approval). -->
+      <enforce-admins>false</enforce-admins>
+      <allow-force-pushes>false</allow-force-pushes>
+      <allow-deletions>false</allow-deletions>
+    </branch>
+  </branch-protection>
+</repository-settings>
